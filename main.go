@@ -80,8 +80,6 @@ func main() {
 
 		}
 
-		fmt.Printf("Received: %s", update.Message.Text)
-
 		text := update.Message.Text
 		var imageBytes []byte
 
@@ -105,6 +103,8 @@ func main() {
 
 			text = update.Message.Caption
 		}
+
+		fmt.Printf("Received: %s", text)
 
 		parts := []genai.Part{}
 
