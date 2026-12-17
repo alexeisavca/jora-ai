@@ -3,13 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/joho/godotenv"
 	"google.golang.org/genai"
-	
 )
 
 func main() {
@@ -17,7 +18,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
-	
+
 	bot, err := tgbotapi.NewBotAPI(os.Getenv("telegramBotToken"))
 	if err != nil {
 		log.Panic(err)
@@ -81,11 +82,50 @@ func main() {
 
 		fmt.Printf("Received: %s", update.Message.Text)
 
+		text := update.Message.Text
+		var imageBytes []byte
+
+		if len(update.Message.Photo) > 1 {
+			photos := update.Message.Photo
+			photo := photos[len(photos)-1]
+			fileURL, err := bot.GetFileDirectURL(photo.FileID)
+			if err != nil {
+				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu imaginea"))
+			}
+			resp, err := http.Get(fileURL)
+			if err != nil {
+				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu imaginea"))
+			}
+
+			imageBytes, err = io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu imaginea"))
+			}
+
+			text = update.Message.Caption
+		}
+
+		parts := []genai.Part{}
+
+		if len(text) > 0 {
+			parts = append(parts, genai.Part{
+				Text: text,
+			})
+		}
+
+		if len(imageBytes) > 0 {
+			parts = append(parts, genai.Part{
+				InlineData: &genai.Blob{
+					Data:     imageBytes,
+					MIMEType: "image/jpeg",
+				},
+			})
+		}
+
 		respStream := session.SendMessageStream(
 			ctx,
-			genai.Part{
-				Text: update.Message.Text,
-			},
+			parts...,
 		)
 
 		initialMessage := tgbotapi.NewMessage(chatID, "Combombulating...")
