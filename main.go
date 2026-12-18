@@ -82,11 +82,21 @@ func main() {
 
 		text := update.Message.Text
 		var imageBytes []byte
+		var fileID string
 
 		if len(update.Message.Photo) > 1 {
 			photos := update.Message.Photo
 			photo := photos[len(photos)-1]
-			fileURL, err := bot.GetFileDirectURL(photo.FileID)
+			fileID = photo.FileID
+		} else if update.Message.Document != nil {
+			mt := update.Message.Document.MimeType
+			if mt == "image/jpeg" || mt == "image/png" || mt == "image/webp" {
+				fileID = update.Message.Document.FileID
+			}
+		}
+
+		if len(fileID) > 0 {
+			fileURL, err := bot.GetFileDirectURL(fileID)
 			if err != nil {
 				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu imaginea"))
 			}
