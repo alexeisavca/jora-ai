@@ -54,6 +54,11 @@ func main() {
 		log.Fatalf("Eroare la crearea sesiunii GenAI: %v", err)
 	}
 
+	voiceTranscriber, err := client.Chats.Create(ctx, "gemini-3.5-flash-lite", nil, nil)
+	if err != nil {
+		log.Fatalf("Eroare la crearea sesiunii GenAI voice trascriber: %v", err)
+	}
+
 	for update := range updates {
 		if update.Message == nil {
 			continue
@@ -83,32 +88,84 @@ func main() {
 		text := update.Message.Text
 		var imageBytes []byte
 		var fileID string
+		var mimeType string
 
 		if len(update.Message.Photo) > 1 {
 			photos := update.Message.Photo
 			photo := photos[len(photos)-1]
 			fileID = photo.FileID
+			mimeType = "image/jpeg"
 		} else if update.Message.Document != nil {
 			mt := update.Message.Document.MimeType
 			if mt == "image/jpeg" || mt == "image/png" || mt == "image/webp" {
 				fileID = update.Message.Document.FileID
+				mimeType = mt
+			}
+		} else if update.Message.Voice != nil {
+			bot.Send(tgbotapi.NewMessage(chatID, "Transcriu audio"))
+			fileURL, err := bot.GetFileDirectURL(update.Message.Voice.FileID)
+			resp, err := http.Get(fileURL)
+			if err != nil {
+				bot.Send(tgbotapi.NewMessage(chatID, "N-am putut descarca"))
+				continue
+			}
+			fileBytes, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu fișierul"))
+				continue
+			}
+
+			respStream := voiceTranscriber.SendMessageStream(
+				ctx,
+				genai.Part{
+					Text: "This message could be in Russian, Moldovan Romanian or English",
+				},
+				genai.Part{
+					InlineData: &genai.Blob{
+						Data:     fileBytes,
+						MIMEType: update.Message.Voice.MimeType,
+					},
+				},
+			)
+
+			initialMessage := tgbotapi.NewMessage(chatID, "Combombulating...")
+			im, err := bot.Send(initialMessage)
+			if err != nil {
+				log.Printf("\nCeva huinea: %v", err)
+			}
+			text = ""
+
+			for chunk, err := range respStream {
+				if err != nil {
+					log.Printf("\nCeva huinea: %v", err)
+					continue
+				}
+
+				text += chunk.Text()
+				newMsg := tgbotapi.NewEditMessageText(chatID, im.MessageID, "Neironca a auzit: "+text)
+				_, err = bot.Send(newMsg)
+				if err != nil {
+					log.Printf("\nCeva huinea: %v", err)
+					continue
+				}
 			}
 		}
 
 		if len(fileID) > 0 {
 			fileURL, err := bot.GetFileDirectURL(fileID)
 			if err != nil {
-				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu imaginea"))
+				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu fișierul"))
 			}
 			resp, err := http.Get(fileURL)
 			if err != nil {
-				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu imaginea"))
+				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu fișierul"))
 			}
 
 			imageBytes, err = io.ReadAll(resp.Body)
 			resp.Body.Close()
 			if err != nil {
-				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu imaginea"))
+				bot.Send(tgbotapi.NewMessage(chatID, "Ceva huine cu fișierul"))
 			}
 
 			text = update.Message.Caption
@@ -128,7 +185,7 @@ func main() {
 			parts = append(parts, genai.Part{
 				InlineData: &genai.Blob{
 					Data:     imageBytes,
-					MIMEType: "image/jpeg",
+					MIMEType: mimeType,
 				},
 			})
 		}
