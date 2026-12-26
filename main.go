@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/joho/godotenv"
@@ -44,6 +45,13 @@ func main() {
 
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey: os.Getenv("aiAPIKey"),
+		HTTPClient: &http.Client{
+			Transport: &http.Transport{
+				// Fails if 10s pass with no response headers,
+				// but allows the stream to run as long as needed once started.
+				ResponseHeaderTimeout: 5 * time.Second,
+			},
+		},
 	})
 	if err != nil {
 		log.Fatalf("Eroare la crearea clientului GenAI: %v", err)
@@ -59,6 +67,11 @@ func main() {
 		log.Fatalf("Eroare la crearea sesiunii GenAI voice trascriber: %v", err)
 	}
 
+	fs := NewFreeloaderSession(client)
+	if err != nil {
+		log.Fatalf("Error creating the freeloader: %v", err)
+	}
+
 	for update := range updates {
 		if update.Message == nil {
 			continue
@@ -70,7 +83,7 @@ func main() {
 			fmt.Println(update.Message.Command())
 			switch update.Message.Command() {
 			case "newsession":
-				session, err = client.Chats.Create(ctx, "gemini-3.5-flash-lite", nil, nil)
+				fs = NewFreeloaderSession(client)
 
 				if err != nil {
 					bot.Send(tgbotapi.NewMessage(chatID, fmt.Sprintf("Ceva huinea: %v", err)))
@@ -173,6 +186,26 @@ func main() {
 
 		fmt.Printf("Received: %s", text)
 
+		initialMessage := tgbotapi.NewMessage(chatID, "Combombulating...")
+		initialMessage.ParseMode = tgbotapi.ModeMarkdown
+		im, err := bot.Send(initialMessage)
+		if err != nil {
+			log.Printf("\nCeva huinea: %v", err)
+		}
+
+		res, _ := fs.Ask(text)
+		for respText := range res {
+			newMsg := tgbotapi.NewEditMessageText(chatID, im.MessageID, respText)
+			newMsg.ParseMode = tgbotapi.ModeMarkdown
+			_, err = bot.Send(newMsg)
+			if err != nil {
+				log.Printf("\nCeva huinea: %v", err)
+				continue
+			}
+		}
+
+		continue
+
 		parts := []genai.Part{}
 
 		if len(text) > 0 {
@@ -195,12 +228,6 @@ func main() {
 			parts...,
 		)
 
-		initialMessage := tgbotapi.NewMessage(chatID, "Combombulating...")
-		initialMessage.ParseMode = tgbotapi.ModeMarkdown
-		im, err := bot.Send(initialMessage)
-		if err != nil {
-			log.Printf("\nCeva huinea: %v", err)
-		}
 		respText := ""
 
 		for chunk, err := range respStream {
